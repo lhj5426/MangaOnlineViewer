@@ -5,7 +5,12 @@
 
 # 功能更全的加载页面 
 
-现在的浏览器都可以对开双页 Vivaldi浏览器甚至可以对开N页 一次加载几百张 不如分批次加载
+<img width="1916" height="1005" alt="image" src="https://github.com/user-attachments/assets/036bac24-9084-4a76-859c-e7ca406f5ea8" />
+
+
+<img width="1916" height="1005" alt="image" src="https://github.com/user-attachments/assets/0dd557e1-7258-4ff5-adc8-89d3c118380a" />
+
+转为 Vivaldi浏览器 标签栈平铺 开发的页面加载功能
 
 为浏览器平铺窗口 增加 批次计算功能
 
