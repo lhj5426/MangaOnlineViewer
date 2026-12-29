@@ -10,7 +10,7 @@
 
 <img width="1916" height="1005" alt="image" src="https://github.com/user-attachments/assets/0dd557e1-7258-4ff5-adc8-89d3c118380a" />
 
-转为 Vivaldi浏览器 标签栈平铺 开发的页面加载功能
+专门为 Vivaldi浏览器 的 标签栈 平铺 功能 开发的页面加载功能
 
 为浏览器平铺窗口 增加 批次计算功能
 
