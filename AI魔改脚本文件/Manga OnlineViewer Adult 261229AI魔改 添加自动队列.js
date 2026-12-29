@@ -4,7 +4,7 @@
 // @supportURL    https://github.com/TagoDR/MangaOnlineViewer/issues
 // @namespace     https://github.com/TagoDR
 // @description   Shows all pages at once in online view for these sites: AkumaMoe, BestPornComix, DoujinMoeNM, Dragon Translation, 8Muses.com, 8Muses.io, ExHentai, e-Hentai, FSIComics, FreeAdultComix, GNTAI.net, Hentai2Read, HentaiEra, HentaiForce, HentaiFox, HentaiHand, nHentai.com, HentaIHere, HentaiNexus, HenTalk, Hitomi, Imhentai, KingComix, Chochox, Comics18, Luscious, MultPorn, MyHentaiGallery, nHentai.net, nHentai.xxx, lhentai, 9Hentai, PornComicsHD, Pururin, SchaleNetwork, Simply-Hentai, TMOHentai, 3Hentai, HentaiVox, Tsumino, vermangasporno, vercomicsporno, wnacg, XlecxOne, xyzcomics, Yabai, Madara WordPress Plugin, AllPornComic, Manytoon, Manga District
-// @version       2026.12.29.36
+// @version       2026.12.29.41
 // @license       MIT
 // @icon          https://cdn-icons-png.flaticon.com/32/9824/9824312.png
 // @run-at        document-end
@@ -6170,6 +6170,7 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
           try {
             sessionStorage.setItem('MOV_AUTO_TAB_INDEX', String(foundTabId));
           } catch (e) {}
+          autoQueueSyncOpenedAtFromTabId(foundTabId);
           if (changed) autoQueueUpdateMyTabIndex();
         }
         autoQueueCleanupDeadItems();
@@ -6178,13 +6179,58 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
     } catch (e) {}
   }
   function autoQueueInitBrowserTabId() {
-    // 浏览器标签 id：Chrome 标签 id 按创建顺序递增，对应标签栈从上到下 / 平铺从左到右
+    // 浏览器标签 id（用于和调试端口返回的标签列表对应）
     try {
       const saved = parseInt(sessionStorage.getItem('MOV_AUTO_TAB_INDEX') || '0', 10);
       if (saved > 0) AUTO_BROWSER_TAB_ID = saved;
     } catch (e) {}
     autoQueueSaveTabInfo();
     autoQueueRefreshLiveTabs();
+  }
+  const AUTO_TAB_OPENED_MAP_KEY = 'MOV_TAB_OPENED_MAP_V1';
+  function autoQueueSyncOpenedAtFromTabId(tabId) {
+    // 每个浏览器标签 id 记住它第一次打开当前画廊的时间（localStorage 同源共享，刷新/平铺/标签栈组合都不变），
+    // 避免刷新后 sessionStorage 丢失导致打开时间随机
+    if (!tabId) return;
+    let map = {};
+    try {
+      map = JSON.parse(localStorage.getItem(AUTO_TAB_OPENED_MAP_KEY) || '{}') || {};
+    } catch (e) {
+      map = {};
+    }
+    const url = location.href.split('#')[0];
+    const rec = map[tabId];
+    let at = 0;
+    if (rec && rec.u === url && rec.at) {
+      at = rec.at;
+    } else if (rec && rec.u && rec.u !== url) {
+      // 同一个标签换了画廊：重新计时
+      at = Math.round(performance.timeOrigin || Date.now());
+      map[tabId] = { u: url, at };
+      try {
+        localStorage.setItem(AUTO_TAB_OPENED_MAP_KEY, JSON.stringify(map));
+      } catch (e) {}
+    } else {
+      // 第一次启用：沿用当前 sessionStorage 里的打开时间
+      let ss = 0;
+      try {
+        ss = parseInt(sessionStorage.getItem('MOV_AUTO_OPENED_AT') || '0', 10) || 0;
+      } catch (e) {}
+      at = ss > 0 ? ss : Math.round(performance.timeOrigin || Date.now());
+      map[tabId] = { u: url, at };
+      try {
+        localStorage.setItem(AUTO_TAB_OPENED_MAP_KEY, JSON.stringify(map));
+      } catch (e) {}
+    }
+    try {
+      sessionStorage.setItem('MOV_AUTO_OPENED_AT', String(at));
+    } catch (e) {}
+    const key = autoQueueMyKey();
+    const it = autoQueueItems[key];
+    if (it && it.openedAt !== at) {
+      it.openedAt = at;
+      autoQueueSaveMyItem(it);
+    }
   }
   function autoQueueUpdateMyTabIndex() {
     if (!AUTO_BROWSER_TAB_ID) return;
@@ -6208,15 +6254,15 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
     return t;
   }
   function autoQueueSortByPosition(keys, q) {
-    // 按浏览器标签位置排序：优先用浏览器标签 id（递增=创建顺序=标签栈从上到下/平铺从左到右），
-    // 拿不到标签 id 时退回打开时间，再按条目顺序
+    // 按标签位置排序：优先用 openedAt（每个标签首次打开该画廊的时间，存 localStorage 按浏览器标签 id 持久化，
+    // 刷新/平铺/标签栈组合后不变）；相同再按标签 id 和条目顺序兜底
     return keys.slice().sort((a, b) => {
-      const ia = q.items[a]?.tabIndex || 0;
-      const ib = q.items[b]?.tabIndex || 0;
-      if (ia && ib && ia !== ib) return ia - ib;
       const oa = q.items[a]?.openedAt || 0;
       const ob = q.items[b]?.openedAt || 0;
       if (oa !== ob) return oa - ob;
+      const ia = q.items[a]?.tabIndex || 0;
+      const ib = q.items[b]?.tabIndex || 0;
+      if (ia && ib && ia !== ib) return ia - ib;
       return q.order.indexOf(a) - q.order.indexOf(b);
     });
   }
@@ -6316,6 +6362,20 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
       extra || {},
     );
   }
+  const AUTO_DL_STAMP_KEY = 'MOV_DL_STAMP_V1';
+  function autoQueueStaggerDownload(fn) {
+    // 多个标签同时打包完成时，把各标签触发下载的时间错开，避免 Chrome 把几乎同时发起的后一个下载直接中断
+    try {
+      const now = Date.now();
+      const last = parseInt(autoQueueStorageGet(AUTO_DL_STAMP_KEY, '0'), 10) || 0;
+      const gap = 1500;
+      const wait = Math.max(0, last + gap - now) + 200 + Math.floor(Math.random() * 400);
+      autoQueueStorageSet(AUTO_DL_STAMP_KEY, String(now + wait));
+      setTimeout(fn, wait);
+    } catch (e) {
+      fn();
+    }
+  }
   function autoQueueGetConcurrency() {
     try {
       const raw = autoQueueStorageGet(AUTO_CONCURRENCY_KEY, '');
@@ -6410,7 +6470,19 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
       else if (ms === 'waiting') st = '排队中';
       else st = ms;
     }
-    const rangeText = mine?.range ? `第${mine.range.batch || '?'}批 ${mine.range.begin}-${mine.range.end}` : '';
+    // 还没轮到自己领批次时，也按位置显示自己将要负责的那一批（只用于显示，不写存储）
+    let dispRange = mine?.range || null;
+    const previewTotal = mine?.total || autoQueueTotalPages() || 0;
+    if (!dispRange && mine && previewTotal) {
+      let previewPlan = autoQueuePlans[myGroup];
+      if (!previewPlan || previewPlan.total !== previewTotal) {
+        previewPlan = autoQueueBuildPlan(myGroup, previewTotal);
+      }
+      const previewSlots = autoQueueGroupSlots(q, myGroup);
+      const previewOwned = autoQueueOwnedBatches(previewPlan, previewSlots, key);
+      if (previewOwned.length) dispRange = previewOwned[0];
+    }
+    const rangeText = dispRange ? `第${dispRange.batch || '?'}批 ${dispRange.begin}-${dispRange.end}` : '';
     const galleryText = groupSet.size > 1 ? ` · 画廊 ${galleryQueue.remaining}/${galleryQueue.total}` : '';
     el.textContent = `${rangeText ? rangeText + ' · ' : ''}队列 ${allQueue.remaining}/${allQueue.total}${galleryText}${failed ? ` 失败${failed}` : ''} · ${st}`;
     const sel = document.getElementById('MOVQueueConcurrency');
@@ -6581,43 +6653,84 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
       }
     }, 300 + Math.floor(Math.random() * 300));
   }
-  function autoQueueClaimBatch(q, run, key) {
-    // 批次自动：轮到自己时按标签顺序领一个还没人领、还没下完的批次（只写自己的条目）
-    const group = q.items[key]?.group || autoQueueMyGroup();
-    const total = run.total || autoQueueGroupTotal(q, group) || autoQueueTotalPages();
-    const plan = autoQueueEnsurePlanFor(group, total);
-    if (!plan) return null;
-    const active = autoQueueSortByPosition(
-      autoQueueActiveKeys(q).filter(k => q.items[k]?.group === group),
+  function autoQueueGroupSlots(q, group) {
+    // 同画廊、还活着且没失败的标签，按浏览器标签位置排序
+    return autoQueueSortByPosition(
+      autoQueueActiveKeys(q).filter(k => {
+        const it = q.items[k];
+        return it && it.group === group && it.status !== 'failed';
+      }),
       q,
     );
-    const pos = active.indexOf(key);
-    if (pos < 0) return null;
+  }
+  function autoQueueOwnedBatches(plan, slots, key) {
+    // 批次归属按标签位置固定分配（第 i 个标签负责第 i、i+N、i+2N… 批），
+    // 每个标签负责的批次互不重叠，就算各标签看到的状态有延迟也不会抢到同一批
+    const n = slots.length || 1;
+    const pos = slots.indexOf(key);
+    if (pos < 0) return [];
+    const out = [];
+    plan.batches.forEach((b, idx) => {
+      if (idx % n === pos) out.push(b);
+    });
+    return out;
+  }
+  function autoQueueBatchSets(q, plan, run, group, key, slots) {
     const doneSet = new Set(plan.doneBatches || []);
     const claimed = new Set();
-    active.forEach(k => {
+    slots.forEach(k => {
       const it = q.items[k];
       if (!it || k === key) return;
-      if (run.id && it.epoch !== run.id) return; // 上一轮留下的范围不算数
+      if (run && run.id && it.epoch !== run.id) return;
       if (it.range && it.range.batch) {
         if (it.status === 'done') doneSet.add(it.range.batch);
         else if (it.status !== 'failed') claimed.add(it.range.batch);
       }
     });
-    // 按标签位置固定对应批次（第 i 个标签拿第 i+1 批），不依赖其他标签有没有重置完，不会撞批
-    const mine = plan.batches[pos];
-    if (mine && !doneSet.has(mine.batch) && !claimed.has(mine.batch)) {
-      return { begin: mine.begin, end: mine.end, batch: mine.batch };
-    }
-    // 自己位置对应的批次已被占用：按位置往后找第一个空批次
-    for (let i = pos + 1; i < plan.batches.length; i++) {
-      const b = plan.batches[i];
-      if (!doneSet.has(b.batch) && !claimed.has(b.batch)) {
-        return { begin: b.begin, end: b.end, batch: b.batch };
-      }
+    return { doneSet, claimed };
+  }
+  function autoQueuePickOwnedBatch(q, plan, run, group, key, slots, extraDoneBatch) {
+    const owned = autoQueueOwnedBatches(plan, slots, key);
+    if (!owned.length) return null;
+    const { doneSet, claimed } = autoQueueBatchSets(q, plan, run, group, key, slots);
+    if (extraDoneBatch) doneSet.add(extraDoneBatch);
+    for (let i = 0; i < owned.length; i++) {
+      const b = owned[i];
+      if (!doneSet.has(b.batch) && !claimed.has(b.batch)) return b;
     }
     return null;
   }
+  function autoQueueHasWaitingInGroup(q, group, run, key) {
+    return autoQueueActiveKeys(q).some(k => {
+      const it = q.items[k];
+      if (!it || k === key || it.group !== group) return false;
+      if (run && run.id && it.epoch !== run.id) return true;
+      return it.status === 'waiting';
+    });
+  }
+  function autoQueueResumeAhead(q, plan, run, group, key, slots) {
+    // 自己接着下一批之前先算并发名额：排在我前面、正在跑或者跑完还有下一批的标签数
+    const pos = slots.indexOf(key);
+    let ahead = 0;
+    for (let i = 0; i < pos; i++) {
+      const k = slots[i];
+      const it = q.items[k];
+      if (!it) continue;
+      const st = run && it.epoch !== run.id ? 'waiting' : it.status;
+      if (st === 'failed') continue;
+      if (st === 'running' || st === 'waiting') {
+        ahead++;
+        continue;
+      }
+      if (st === 'done') {
+        const owned = autoQueueOwnedBatches(plan, slots, k);
+        const sets = autoQueueBatchSets(q, plan, run, group, k, slots);
+        if (owned.some(b => !sets.doneSet.has(b.batch) && !sets.claimed.has(b.batch))) ahead++;
+      }
+    }
+    return ahead;
+  }
+
   function autoQueueComputeAllRange(q, key, totalOverride) {
     // 全自动：按浏览器标签顺序把总页数均分，每个标签自己算自己那份
     const group = q.items[key]?.group || autoQueueMyGroup();
@@ -6791,68 +6904,28 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
     const key = autoQueueMyKey();
     const group = autoQueueMyGroup();
     if (st === 'done') {
-      // 批次自动：记下这一批已下完；有同画廊等待中的标签就让它们接手，没有才由当前标签接着下下一批
       const q0 = autoQueueLoad();
       const run = q0.runs[group];
       const it0 = q0.items[key];
       if (run && run.mode === 'batches' && it0 && it0.epoch === run.id) {
         const finishedBatch = it0.range?.batch || 0;
+        autoQueueEnsurePlanFor(group, run.total || autoQueueGroupTotal(q0, group) || autoQueueTotalPages());
         autoQueueMarkBatchDone(group, finishedBatch);
-        const hasWaiting = autoQueueActiveKeys(q0).some(k => {
-          const it = q0.items[k];
-          return k !== key && it && it.group === group && it.status === 'waiting' && it.epoch === run.id;
-        });
-        if (!hasWaiting) {
-          autoQueueRunningHere = true;
-          setTimeout(() => {
-            autoQueueSyncStorage();
-            const q = autoQueueLoad();
-            const r = q.runs[group];
-            const it = q.items[key];
-            if (r && r.mode === 'batches' && it && it.epoch === r.id) {
-              const plan = autoQueueEnsurePlanFor(
-                group,
-                r.total || autoQueueGroupTotal(q, group) || autoQueueTotalPages(),
-              );
-              if (plan) {
-                const doneSet = new Set(plan.doneBatches || []);
-                if (finishedBatch) doneSet.add(finishedBatch);
-                const claimed = new Set();
-                autoQueueActiveKeys(q).forEach(k => {
-                  const o = q.items[k];
-                  if (!o || k === key || o.group !== group) return;
-                  if (r.id && o.epoch !== r.id) return;
-                  if (o.range && o.range.batch && o.status !== 'done' && o.status !== 'failed') {
-                    claimed.add(o.range.batch);
-                  }
-                });
-                const next = plan.batches.find(b => !doneSet.has(b.batch) && !claimed.has(b.batch));
-                if (next) {
-                  it.range = { begin: next.begin, end: next.end, batch: next.batch };
-                  it.status = 'running';
-                  it.startedAt = Date.now();
-                  it.updatedAt = Date.now();
-                  try {
-                    sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(it.range));
-                  } catch (e) {}
-                  autoQueueSaveMyItem(it);
-                  logScript(`AutoQueue: 继续下一批 第${next.batch}批 ${next.begin}-${next.end}`);
-                  autoQueueResetPageForNextBatch();
-                  autoQueueRunningHere = true;
-                  setTimeout(() => autoQueueStartHere(), 300);
-                  return;
-                }
-              }
-            }
-            autoQueueRunningHere = false;
-            autoQueueAdvance('done', '');
-          }, 300 + Math.floor(Math.random() * 400));
-          return;
-        }
+        it0.status = 'done';
+        it0.reason = '';
+        it0.updatedAt = Date.now();
+        autoQueueSaveMyItem(it0);
+        // 完成这一批后交给 checkAutoQueueTurn 统一处理：让排队的标签接手，或自己按并发名额接着下一批
+        setTimeout(() => {
+          autoQueueSyncStorage();
+          checkAutoQueueTurn();
+        }, 300 + Math.floor(Math.random() * 400));
+        return;
       }
     }
     autoQueueAdvance(st, reason || '');
   }
+
   function autoQueueMyTurn(q, key, run) {
     // 并发槽位：排在我前面、还没结束（非 done/failed）的标签数少于并发数，就轮到我；
     // 还没同步到本轮 epoch 的旧状态一律当「排队中」，避免上一轮的 done 让并发数超发
@@ -6892,7 +6965,7 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
         }
       }
       if (autoQueueRunningHere) return;
-      if (it.status === 'done' || it.status === 'failed') return;
+      if (it.status === 'failed') return;
       const quickBtn = document.getElementById('StartMOV_Quick');
       if (it.status === 'running') {
         // 已是 running 但本页没在跑（刷新恢复/轮到我）：已下过就标完成，否则开始
@@ -6906,46 +6979,84 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
         autoQueueStartHere();
         return;
       }
-      if (it.status !== 'waiting') return;
-      if (!run) return; // 没点过全自动/批次自动：普通标签只排队不自动开跑
-      if (!autoQueueMyTurn(q, key, run)) return;
-      if (run.mode === 'batches') {
-        if (!it.range || !it.range.batch) {
-          const claimed = autoQueueClaimBatch(q, run, key);
-          if (!claimed) {
-            it.status = 'done';
-            it.reason = '批次已分完';
-            it.updatedAt = Date.now();
-            autoQueueSaveMyItem(it);
-            return;
-          }
-          it.range = claimed;
-          try {
-            sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(claimed));
-          } catch (e) {}
-          it.updatedAt = Date.now();
-          autoQueueSaveMyItem(it);
-        }
-      } else if (run.mode === 'all') {
-        if (!it.range || !it.range.batch) {
-          const r = autoQueueComputeAllRange(q, key, run.total);
-          if (r) {
-            it.range = r;
+      const group = it.group;
+      const slots = autoQueueGroupSlots(q, group);
+      if (it.status === 'waiting') {
+        if (!run) return; // 没点过全自动/批次自动：普通标签只排队不自动开跑
+        if (!autoQueueMyTurn(q, key, run)) return;
+        if (run.mode === 'batches') {
+          if (!it.range || !it.range.batch) {
+            const plan = autoQueueEnsurePlanFor(
+              group,
+              run.total || autoQueueGroupTotal(q, group) || autoQueueTotalPages(),
+            );
+            if (!plan) return;
+            const claimed = autoQueuePickOwnedBatch(q, plan, run, group, key, slots);
+            if (!claimed) {
+              it.status = 'done';
+              it.reason = '批次已分完';
+              it.updatedAt = Date.now();
+              autoQueueSaveMyItem(it);
+              return;
+            }
+            it.range = { begin: claimed.begin, end: claimed.end, batch: claimed.batch };
             try {
-              sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(r));
+              sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(it.range));
             } catch (e) {}
             it.updatedAt = Date.now();
             autoQueueSaveMyItem(it);
           }
+        } else if (run.mode === 'all') {
+          if (!it.range || !it.range.batch) {
+            const r = autoQueueComputeAllRange(q, key, run.total);
+            if (r) {
+              it.range = r;
+              try {
+                sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(r));
+              } catch (e) {}
+              it.updatedAt = Date.now();
+              autoQueueSaveMyItem(it);
+            }
+          }
         }
+        if (!quickBtn) return;
+        logScript('AutoQueue: 轮到我，自动开始下载');
+        autoQueueStartHere();
+        return;
       }
-      if (!quickBtn) return;
-      logScript('AutoQueue: 轮到我，自动开始下载');
-      autoQueueStartHere();
+      if (it.status === 'done' && run && run.mode === 'batches') {
+        // 自己这批下完了：同画廊还有排队的标签就让它们上；都跑完了才轮到自己接着下一批
+        if (autoQueueHasWaitingInGroup(q, group, run, key)) return;
+        const plan = autoQueueEnsurePlanFor(
+          group,
+          run.total || autoQueueGroupTotal(q, group) || autoQueueTotalPages(),
+        );
+        if (!plan) return;
+        const finishedBatch = it.range?.batch || 0;
+        const next = autoQueuePickOwnedBatch(q, plan, run, group, key, slots, finishedBatch);
+        if (!next) return;
+        const conc = autoQueueGetConcurrency();
+        if (autoQueueResumeAhead(q, plan, run, group, key, slots) >= conc) return;
+        if (!quickBtn) return;
+        it.range = { begin: next.begin, end: next.end, batch: next.batch };
+        it.status = 'running';
+        it.reason = '';
+        it.startedAt = Date.now();
+        it.updatedAt = Date.now();
+        try {
+          sessionStorage.setItem('MOV_AUTO_MY_RANGE', JSON.stringify(it.range));
+        } catch (e) {}
+        autoQueueSaveMyItem(it);
+        logScript(`AutoQueue: 继续下一批 第${next.batch}批 ${next.begin}-${next.end}`);
+        autoQueueRunningHere = true;
+        autoQueueResetPageForNextBatch();
+        setTimeout(() => autoQueueStartHere(), 300);
+      }
     } catch (e) {
       logScript('AutoQueue checkTurn error:', e);
     }
   }
+
   function autoQueueWatchdog() {
     // 标签关闭由 GM_getTabs 存活表处理，这里只清理已关闭标签留下的旧条目
     autoQueueCleanupDeadItems();
@@ -7467,30 +7578,32 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
     // 生成zip文件
     document.getElementById('dlProgressText').textContent = '打包中...';
     generateZipContent(entries).then(content => {
-      logScript('Download Ready');
-      FileSaver_minExports.saveAs(content, zipName, { autoBom: false });
-      const downloadBtn = document.getElementById('download');
-      downloadBtn?.classList.remove('loading');
-      downloadBtn?.classList.add('downloaded');
-      // 下载完成提示（右侧滑入）
-      showDoneNotice('下载完成');
-      autoQueueOnDone('done');
-      // 修改按钮文字为"完成"
-      const btnTextNode = [...downloadBtn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-      if (btnTextNode) {
-        btnTextNode.textContent = ' 完成';
-      }
+      autoQueueStaggerDownload(() => {
+        logScript('Download Ready');
+        FileSaver_minExports.saveAs(content, zipName, { autoBom: false });
+        const downloadBtn = document.getElementById('download');
+        downloadBtn?.classList.remove('loading');
+        downloadBtn?.classList.add('downloaded');
+        // 下载完成提示（右侧滑入）
+        showDoneNotice('下载完成');
+        autoQueueOnDone('done');
+        // 修改按钮文字为"完成"
+        const btnTextNode = [...downloadBtn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        if (btnTextNode) {
+          btnTextNode.textContent = ' 完成';
+        }
 
-      // 记录本次页面加载中已下载（刷新页面后自动清除）
-      const currentUrl = window.location.href;
-      downloadedInThisSession.add(currentUrl);
+        // 记录本次页面加载中已下载（刷新页面后自动清除）
+        const currentUrl = window.location.href;
+        downloadedInThisSession.add(currentUrl);
 
-      // 释放下载锁
-      isDownloading = false;
-      currentDownloadType = null;
+        // 释放下载锁
+        isDownloading = false;
+        currentDownloadType = null;
 
-      // 移除进度条
-      progressBar.remove();
+        // 移除进度条
+        progressBar.remove();
+      });
     }).catch(err => {
       logScript('Zip generation failed', err);
       progressBar.remove();
@@ -7637,24 +7750,26 @@ const startButton = ".mov-button {\n    font-size: 1em;\n    color: #fff;\n    c
     // 生成zip文件
     document.getElementById('dlProgressText').textContent = '打包中...';
     generateZipContent(entries).then(content => {
-      logScript('Download Ready');
-      FileSaver_minExports.saveAs(content, zipName, { autoBom: false });
-      const downloadBtn = document.getElementById('downloadPart');
-      if (downloadBtn) {
-        downloadBtn.classList.remove('loading');
-        downloadBtn.classList.add('downloaded');
-        const btnTextNode = [...downloadBtn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-        if (btnTextNode) {
-          btnTextNode.textContent = ' 下载完成';
+      autoQueueStaggerDownload(() => {
+        logScript('Download Ready');
+        FileSaver_minExports.saveAs(content, zipName, { autoBom: false });
+        const downloadBtn = document.getElementById('downloadPart');
+        if (downloadBtn) {
+          downloadBtn.classList.remove('loading');
+          downloadBtn.classList.add('downloaded');
+          const btnTextNode = [...downloadBtn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+          if (btnTextNode) {
+            btnTextNode.textContent = ' 下载完成';
+          }
         }
-      }
-      // 释放下载锁
-      isDownloading = false;
-      currentDownloadType = null;
-      progressBar.remove();
-      // 强下完成提示（右侧滑入，紫色主题）
-      showDoneNotice('强下完成', 'force');
-      autoQueueOnDone('done');
+        // 释放下载锁
+        isDownloading = false;
+        currentDownloadType = null;
+        progressBar.remove();
+        // 强下完成提示（右侧滑入，紫色主题）
+        showDoneNotice('强下完成', 'force');
+        autoQueueOnDone('done');
+      });
     }).catch(err => {
       logScript('Zip generation failed', err);
       progressBar.remove();
